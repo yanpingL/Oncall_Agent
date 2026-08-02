@@ -4,16 +4,20 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
-
-from app.services.vector_index_service import vector_index_service
 from loguru import logger
+
+from app.services.file_extractor_service import file_extractor_service
+from app.services.vector_index_service import vector_index_service
 
 router = APIRouter()
 
 # Storage path after file upload
 UPLOAD_DIR = Path("./uploads")
-# Supported file types
-ALLOWED_EXTENSIONS = ["txt", "md"]
+# Keep upload validation aligned with the extraction layer.
+ALLOWED_EXTENSIONS = sorted(
+    extension.removeprefix(".")
+    for extension in file_extractor_service.SUPPORTED_EXTENSIONS
+)
 # Maximum supported size for one file
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
 
@@ -61,7 +65,10 @@ async def upload_file(file: UploadFile = File(...)):
 
         # Validate file size
         if len(content) > MAX_FILE_SIZE:
-            raise HTTPException(status_code=400, detail="File size exceeds limit (max {MAX_FILE_SIZE} bytes)")
+            raise HTTPException(
+                status_code=400,
+                detail=f"File size exceeds limit (max {MAX_FILE_SIZE} bytes)",
+            )
 
         file_path.write_bytes(content)
 
@@ -94,7 +101,7 @@ async def upload_file(file: UploadFile = File(...)):
         raise
     except Exception as e:
         logger.error(f"File upload failed: {e}")
-        raise HTTPException(status_code=500, detail=f"File upload failed: {e}")
+        raise HTTPException(status_code=500, detail=f"File upload failed: {e}") from e
 
 
 @router.post("/index_directory")
@@ -125,7 +132,7 @@ async def index_directory(directory_path: str = None):
 
     except Exception as e:
         logger.error(f"Directory indexing failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Directory indexing failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Directory indexing failed: {e}") from e
 
 
 def _get_file_extension(filename: str) -> str:

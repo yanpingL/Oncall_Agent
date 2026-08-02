@@ -2,13 +2,13 @@
 """Document splitting service module based on LangChain document splitting"""
 
 from pathlib import Path
-from typing import List
 
 from langchain_core.documents import Document
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 from loguru import logger
 
 from app.config import config
+from app.services.file_extractor_service import ExtractedDocument
 
 
 class DocumentSplitterService:
@@ -43,7 +43,7 @@ class DocumentSplitterService:
             f"overlap={self.chunk_overlap}"
         )
 
-    def split_markdown(self, content: str, file_path: str = "") -> List[Document]:
+    def split_markdown(self, content: str, file_path: str = "") -> list[Document]:
         """
         Split Markdown documents using two-stage splitting and small-chunk merging
 
@@ -82,7 +82,7 @@ class DocumentSplitterService:
             logger.error(f"Markdown splitting failed: {file_path}, error: {e}")
             raise
 
-    def split_text(self, content: str, file_path: str = "") -> List[Document]:
+    def split_text(self, content: str, file_path: str = "") -> list[Document]:
         """
         Split plain text documents
 
@@ -117,7 +117,7 @@ class DocumentSplitterService:
             logger.error(f"Text splitting failed: {file_path}, error: {e}")
             raise
 
-    def split_document(self, content: str, file_path: str = "") -> List[Document]:
+    def split_document(self, content: str, file_path: str = "") -> list[Document]:
         """
         Smart document splitting based on file type
 
@@ -133,9 +133,119 @@ class DocumentSplitterService:
         else:
             return self.split_text(content, file_path)
 
+    def split_extracted_documents(
+        self, extracted_documents: list[ExtractedDocument]
+    ) -> list[Document]:
+        """Group related extracted elements, then split them by source file type."""
+        if not extracted_documents:
+            return []
+
+        extension = extracted_documents[0].extension.lower()
+        if any(document.extension.lower() != extension for document in extracted_documents):
+            raise ValueError("Extracted elements from different file types cannot be split together")
+
+        if extension == ".docx":
+            return self._split_docx_elements(extracted_documents)
+
+        chunks: list[Document] = []
+        for extracted_document in extracted_documents:
+            if extension == ".md":
+                element_chunks = self.split_markdown(
+                    extracted_document.content,
+                    extracted_document.source,
+                )
+            else:
+                # TXT, individual PDF pages, and image OCR all use text splitting.
+                element_chunks = self.split_text(
+                    extracted_document.content,
+                    extracted_document.source,
+                )
+
+            self._apply_element_metadata(element_chunks, extracted_document)
+            chunks.extend(element_chunks)
+
+        logger.info(
+            f"Extracted document splitting completed: "
+            f"{extracted_documents[0].source} -> {len(chunks)} chunks"
+        )
+        return chunks
+
+    def _split_docx_elements(
+        self, extracted_documents: list[ExtractedDocument]
+    ) -> list[Document]:
+        """Group each DOCX heading with its following paragraphs and tables."""
+        groups: list[list[ExtractedDocument]] = []
+        current_group: list[ExtractedDocument] = []
+
+        for element in extracted_documents:
+            if element.element_type == "heading" and current_group:
+                groups.append(current_group)
+                current_group = []
+            current_group.append(element)
+
+        if current_group:
+            groups.append(current_group)
+
+        chunks: list[Document] = []
+        for group in groups:
+            content_parts = []
+            for element in group:
+                if element.element_type == "heading":
+                    content_parts.append(f"# {element.content}")
+                else:
+                    content_parts.append(element.content)
+
+            group_content = "\n\n".join(content_parts)
+            group_chunks = self.split_markdown(group_content, group[0].source)
+            section_title = next(
+                (
+                    element.content
+                    for element in group
+                    if element.element_type == "heading"
+                ),
+                group[0].section_title,
+            )
+
+            for chunk in group_chunks:
+                chunk.metadata["_source"] = group[0].source
+                chunk.metadata["_file_name"] = group[0].file_name
+                chunk.metadata["_extension"] = group[0].extension
+                chunk.metadata["_element_type"] = "section"
+                chunk.metadata["_element_start_index"] = group[0].element_index
+                chunk.metadata["_element_end_index"] = group[-1].element_index
+                chunk.metadata["_extraction_method"] = group[0].extraction_method
+                if section_title is not None:
+                    chunk.metadata["_section_title"] = section_title
+
+            chunks.extend(group_chunks)
+
+        logger.info(
+            f"DOCX grouping and splitting completed: {extracted_documents[0].source} -> "
+            f"{len(groups)} groups, {len(chunks)} chunks"
+        )
+        return chunks
+
+    def _apply_element_metadata(
+        self,
+        chunks: list[Document],
+        extracted_document: ExtractedDocument,
+    ) -> None:
+        """Copy extraction provenance to every chunk derived from an element."""
+        for chunk in chunks:
+            chunk.metadata["_source"] = extracted_document.source
+            chunk.metadata["_file_name"] = extracted_document.file_name
+            chunk.metadata["_extension"] = extracted_document.extension
+            chunk.metadata["_element_type"] = extracted_document.element_type
+            chunk.metadata["_element_index"] = extracted_document.element_index
+            chunk.metadata["_extraction_method"] = extracted_document.extraction_method
+            if extracted_document.page_number is not None:
+                chunk.metadata["_page_number"] = extracted_document.page_number
+            if extracted_document.section_title is not None:
+                chunk.metadata["_section_title"] = extracted_document.section_title
+
     def _merge_small_chunks(
-        self, documents: List[Document], min_size: int = 300
-    ) -> List[Document]:
+        self, documents: list[Document], min_size: int = 300
+    ) -> list[Document]:
         """
         Merge chunks that are too small
 

@@ -1153,7 +1153,7 @@ class SuperBizAgentApp {
         if (file) {
             // Validate file format
             if (!this.validateFileType(file)) {
-                this.showNotification('Only TXT or Markdown (.md) files are supported', 'error');
+                this.showNotification('Supported files: TXT, Markdown, DOCX, PDF, PNG, JPG, and JPEG', 'error');
                 this.fileInput.value = '';
                 return;
             }
@@ -1164,7 +1164,7 @@ class SuperBizAgentApp {
     // Validate file type
     validateFileType(file) {
         const fileName = file.name.toLowerCase();
-        const allowedExtensions = ['.txt', '.md', '.markdown'];
+        const allowedExtensions = ['.txt', '.md', '.docx', '.pdf', '.png', '.jpg', '.jpeg'];
         return allowedExtensions.some(ext => fileName.endsWith(ext));
     }
 
@@ -1172,7 +1172,7 @@ class SuperBizAgentApp {
     async uploadFile(file) {
         // Validate file type again as a safety check
         if (!this.validateFileType(file)) {
-            this.showNotification('Only TXT or Markdown (.md) files are supported', 'error');
+            this.showNotification('Supported files: TXT, Markdown, DOCX, PDF, PNG, JPG, and JPEG', 'error');
             return;
         }
 

@@ -1,14 +1,15 @@
 
 """Vector indexing service module"""
 
+import re
 from datetime import datetime
 from pathlib import Path
-import re
 from typing import Any, Dict, Optional
 
 from loguru import logger
 
 from app.services.document_splitter_service import document_splitter_service
+from app.services.file_extractor_service import file_extractor_service
 from app.services.vector_store_manager import vector_store_manager
 
 
@@ -89,8 +90,17 @@ class VectorIndexService:
 
             result.directory_path = str(dir_path)
 
-            # Get all supported files
-            files = list(dir_path.glob("*.txt")) + list(dir_path.glob("*.md"))
+            # Discover every format supported by the extraction layer. Extension matching
+            # is case-insensitive and directory indexing remains non-recursive.
+            files = sorted(
+                (
+                    path
+                    for path in dir_path.iterdir()
+                    if path.is_file()
+                    and path.suffix.lower() in file_extractor_service.SUPPORTED_EXTENSIONS
+                ),
+                key=lambda path: path.name.lower(),
+            )
 
             if not files:
                 logger.warning(f"No supported files found in directory: {target_path}")
@@ -150,9 +160,9 @@ class VectorIndexService:
         logger.info(f"Starting file indexing: {path}")
 
         try:
-            # 1. Read file content
-            content = path.read_text(encoding="utf-8")
-            logger.info(f"Read file: {path}, content length: {len(content)} characters")
+            # 1. Extract normalized content using the file-type-aware extractor
+            extracted_documents = file_extractor_service.extract(path)
+            logger.info(f"File extraction completed: {path} -> {len(extracted_documents)} units")
 
             # 2. Delete old data for this file if it exists
             # Converts a Path object into a string using forward slashes /.
@@ -160,7 +170,10 @@ class VectorIndexService:
             vector_store_manager.delete_by_source(normalized_path)
 
             # 3. Use the new document splitter
-            documents = document_splitter_service.split_document(content, normalized_path)
+            documents = document_splitter_service.split_extracted_documents(
+                extracted_documents
+            )
+
             logger.info(f"Document splitting completed: {file_path} -> {len(documents)} chunks")
 
             # 4. Add documents to vector store
